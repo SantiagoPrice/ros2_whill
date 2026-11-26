@@ -297,6 +297,7 @@ int Whill::ReceiveDataset1(std::shared_ptr<whill_msgs::msg::ModelCr2State> & msg
     if (msg->error != 0) {
       fprintf(stderr, "WHILL sends error message. error id: %d", msg->error);
     }
+    return 1;
   }
   return 1;
 }

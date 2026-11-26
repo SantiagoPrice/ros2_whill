@@ -35,13 +35,15 @@ void WhillNode::Initialize()
 
   declare_parameter("publish_interval_ms", kDefaulPpublishIntervalMs);
   int publish_interval_ms = get_parameter("publish_interval_ms").as_int();
-  auto publish_duration = std::chrono::duration<double, std::milli>(publish_interval_ms);
+  *publish_duration_ = std::chrono::duration<double, std::milli>(publish_interval_ms);
 
   // publish
   states_model_cr2_pub_ = this->create_publisher<whill_msgs::msg::ModelCr2State>(
     "/whill/states/model_cr2", 10);
+  odometry_pub_ = this->create_publisher<nav_msgs::msg::Odometry>(
+    "/whill/odom", 10);
   states_model_cr2_timer_ =
-    this->create_wall_timer(publish_duration, std::bind(&WhillNode::OnStatesModelCr2Timer, this));
+    this->create_wall_timer(*publish_duration_, std::bind(&WhillNode::OnStatesModelCr2Timer, this));
 
   // subscription
   controller_joy_sub_ = this->create_subscription<sensor_msgs::msg::Joy>(
@@ -87,8 +89,66 @@ void WhillNode::OnStatesModelCr2Timer()
   auto msg = std::make_shared<whill_msgs::msg::ModelCr2State>();
   if (whill_->ReceiveDataset1(msg) < 1) {return;}
   states_model_cr2_pub_->publish(*msg);
+
+  const rclcpp::Time now = this->now();
+
+  if (first_update_) {
+    last_time_ = now;
+    first_update_ = false;
+    return;
+  }
+
+  const double dt = (now - last_time_).seconds();
+  last_time_ = now;
+  if (dt <= 0.0 || dt > kMaxDt) {return;}
+
+  const double v_left  = - msg->left_motor_speed  * kWheelRadius * CompFactor;
+  const double v_right = msg->right_motor_speed * kWheelRadius * CompFactor;
+
+  const double v_body = (v_right + v_left) / 2.0;
+  const double w_body = (-v_right + v_left) / kTrackWidth;
+
+  const double theta_mid = pose_theta_ + w_body * dt / 2.0;
+  pose_x_     += v_body * std::cos(theta_mid) * dt;
+  pose_y_     += v_body * std::sin(theta_mid) * dt;
+  pose_theta_ += w_body * dt;
+  pose_theta_ = std::atan2(std::sin(pose_theta_), std::cos(pose_theta_));
+
+  auto odom_msg = std::make_shared<nav_msgs::msg::Odometry>();
+  odom_msg->header.stamp    = now;
+  odom_msg->header.frame_id = "odom";
+  odom_msg->child_frame_id  = "base_link";
+
+  odom_msg->pose.pose.position.x    = pose_x_;
+  odom_msg->pose.pose.position.y    = pose_y_;
+  odom_msg->pose.pose.orientation.z = std::sin(pose_theta_ / 2.0);
+  odom_msg->pose.pose.orientation.w = std::cos(pose_theta_ / 2.0);
+
+  odom_msg->twist.twist.linear.x  = v_body;
+  odom_msg->twist.twist.linear.y  = 0;
+  odom_msg->twist.twist.angular.z = w_body;
+
+  // Covariance (6x6 row-major, order: x, y, z, roll, pitch, yaw)
+  odom_msg->pose.covariance.fill(0.0);
+  odom_msg->pose.covariance[0]  = kPoseCovXY;     // x
+  odom_msg->pose.covariance[7]  = kPoseCovXY;     // y
+  odom_msg->pose.covariance[14] = kCovUnused;     // z
+  odom_msg->pose.covariance[21] = kCovUnused;     // roll
+  odom_msg->pose.covariance[28] = kCovUnused;     // pitch
+  odom_msg->pose.covariance[35] = kPoseCovYaw;    // yaw
+
+  odom_msg->twist.covariance.fill(0.0);
+  odom_msg->twist.covariance[0]  = kTwistCovVx;   // vx
+  odom_msg->twist.covariance[7]  = kTwistCovVy;   // vy (non-holonomic, ~0)
+  odom_msg->twist.covariance[14] = kCovUnused;    // vz
+  odom_msg->twist.covariance[21] = kCovUnused;    // wx
+  odom_msg->twist.covariance[28] = kCovUnused;    // wy
+  odom_msg->twist.covariance[35] = kTwistCovWz;   // wz
+
+  odometry_pub_->publish(*odom_msg);
 }
 
+ 
 void WhillNode::OnControllerJoy(const sensor_msgs::msg::Joy::SharedPtr joy)
 {
   whill_->SendSetJoystickCommand(ConvertToWhillJoy(joy->axes[1]), ConvertToWhillJoy(-joy->axes[0]));

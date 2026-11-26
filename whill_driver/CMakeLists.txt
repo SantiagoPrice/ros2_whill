@@ -11,6 +11,7 @@ find_package(rclcpp_components REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(whill_msgs REQUIRED)
 
 include_directories(include
@@ -30,6 +31,7 @@ ament_target_dependencies(whill
   std_msgs
   sensor_msgs
   geometry_msgs
+  nav_msgs
   whill_msgs
 )
 
@@ -48,6 +50,7 @@ ament_target_dependencies(whill_node
   std_msgs
   sensor_msgs
   geometry_msgs
+  nav_msgs
   "whill_msgs"
 )
 rclcpp_components_register_nodes(whill_node "whill_driver::WhillNode")
@@ -59,3 +62,4 @@ install(TARGETS
 )
 
 ament_package()
+

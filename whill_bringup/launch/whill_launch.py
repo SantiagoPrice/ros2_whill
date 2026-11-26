@@ -17,4 +17,11 @@ def generate_launch_description():
             name='whill',
             parameters=[PathJoinSubstitution([FindPackageShare('whill_bringup'), 'config', 'params.yaml'])],
         ),
+        Node(
+            package='topic_tools',
+            executable='relay',
+            name='whill_odom_to_odom',
+            arguments=['/whill/odom', '/odom'],
+            parameters=[{'use_sim_time': False}]
+        ),
     ])
